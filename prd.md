@@ -131,3 +131,4 @@
 - **Skema Database Aktif:** `products`, `chat_sessions`, `chat_messages`, `orders`, `bot_settings` (dibuat otomatis secara idempoten oleh `ensureDatabaseInitialized()`).
 - **Log Pembaruan Resmi:**
   - Implementasi penuh backend webhook Fonnte, integrasi Gemini AI dengan deteksi kata kunci template FB & auto-closing COD, notifikasi WA ke Owner, Dashboard Admin Dark Mode Elegan (Order COD, Kelola Produk, Pengaturan Bot), serta panduan pemasangan lengkap di `PANDUAN-PEMASANGAN.md`.
+  - Perbaikan auto-fallback & auto-discovery model Gemini di `src/lib/gemini.ts` untuk mengatasi error 404 model.

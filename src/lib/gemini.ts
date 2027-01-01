@@ -46,8 +46,104 @@ function formatRupiah(amount: number): string {
   }).format(amount);
 }
 
+let cachedWorkingModel: string | null = null;
+
+async function discoverFallbackModel(apiKey: string): Promise<string | null> {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+  );
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    models?: Array<{
+      name?: string;
+      supportedGenerationMethods?: string[];
+    }>;
+  };
+  const match = data.models?.find(
+    (m) =>
+      m.name?.includes("gemini") &&
+      m.supportedGenerationMethods?.includes("generateContent")
+  );
+  return match?.name ? match.name.replace(/^models\//, "") : null;
+}
+
+async function callGeminiWithFallback(
+  apiKey: string,
+  payload: Record<string, unknown>
+): Promise<{
+  model: string;
+  data: {
+    candidates?: Array<{
+      content?: { parts?: GeminiPart[] };
+    }>;
+  };
+}> {
+  const candidates = Array.from(
+    new Set(
+      [
+        cachedWorkingModel,
+        process.env.GEMINI_MODEL?.trim(),
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-1.5-flash",
+      ].filter((m): m is string => Boolean(m))
+    )
+  );
+
+  let lastError = "";
+
+  for (const model of candidates) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok) {
+      cachedWorkingModel = model;
+      return {
+        model,
+        data: (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+        },
+      };
+    }
+
+    const errText = await res.text();
+    lastError = `Gemini API error ${res.status} (${model}): ${errText}`;
+    if (res.status !== 404) {
+      throw new Error(lastError);
+    }
+  }
+
+  const discovered = await discoverFallbackModel(apiKey);
+  if (discovered) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(discovered)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      cachedWorkingModel = discovered;
+      return {
+        model: discovered,
+        data: (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+        },
+      };
+    }
+    const errText = await res.text();
+    lastError = `Gemini API error ${res.status} (${discovered}): ${errText}`;
+  }
+
+  throw new Error(lastError || "Tidak ada model Gemini yang tersedia.");
+}
+
 /**
- * Memanggil Google Gemini API (gemini-2.5-flash) dengan konteks produk dropship
+ * Memanggil Google Gemini API dengan konteks produk dropship
  * dan dukungan Function Calling otomatis saat pelanggan selesai memberikan data COD.
  */
 export async function generateCSReply(params: {
@@ -154,32 +250,17 @@ export async function generateCSReply(params: {
       ]
     : undefined;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const firstRes = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents,
-      tools,
-      generationConfig: {
-        temperature: 0.5,
-        maxOutputTokens: 700,
-      },
-    }),
+  const firstResult = await callGeminiWithFallback(apiKey, {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    tools,
+    generationConfig: {
+      temperature: 0.5,
+      maxOutputTokens: 700,
+    },
   });
 
-  if (!firstRes.ok) {
-    const errText = await firstRes.text();
-    throw new Error(`Gemini API error ${firstRes.status}: ${errText}`);
-  }
-
-  const firstData = (await firstRes.json()) as {
-    candidates?: Array<{
-      content?: { parts?: GeminiPart[] };
-    }>;
-  };
+  const firstData = firstResult.data;
 
   const parts = firstData.candidates?.[0]?.content?.parts || [];
   const fnCall = parts.find((p) => p.functionCall)?.functionCall;
@@ -214,10 +295,8 @@ export async function generateCSReply(params: {
       },
     ];
 
-    const secondRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    try {
+      const secondResult = await callGeminiWithFallback(apiKey, {
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: followUpContents,
         tools,
@@ -225,18 +304,14 @@ export async function generateCSReply(params: {
           temperature: 0.4,
           maxOutputTokens: 500,
         },
-      }),
-    });
-
-    if (secondRes.ok) {
-      const secondData = (await secondRes.json()) as {
-        candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
-      };
-      const finalText = secondData.candidates?.[0]?.content?.parts
+      });
+      const finalText = secondResult.data.candidates?.[0]?.content?.parts
         ?.map((p) => p.text || "")
         .join("")
         .trim();
       if (finalText) return finalText;
+    } catch {
+      // Gunakan pesan fallback konfirmasi order di bawah jika follow-up gagal
     }
 
     return `Terima kasih Kak! Pesanan COD untuk ${saved.productName} sudah kami catat dengan kode ${saved.orderCode} (Total ${formatRupiah(saved.totalPrice)}). Tim kami akan segera memproses pengiriman ya Kak.`;
