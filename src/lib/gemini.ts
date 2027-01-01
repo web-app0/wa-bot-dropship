@@ -48,23 +48,73 @@ function formatRupiah(amount: number): string {
 
 let cachedWorkingModel: string | null = null;
 
-async function discoverFallbackModel(apiKey: string): Promise<string | null> {
+const NON_CHAT_MODEL_PATTERNS = [
+  "-tts",
+  "-image",
+  "-audio",
+  "embedding",
+  "robotics",
+  "computer-use",
+  "-live",
+  "veo",
+  "imagen",
+  "aqa",
+];
+
+async function discoverFallbackModels(apiKey: string): Promise<string[]> {
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
   );
-  if (!res.ok) return null;
+  if (!res.ok) return [];
   const data = (await res.json()) as {
     models?: Array<{
       name?: string;
       supportedGenerationMethods?: string[];
     }>;
   };
-  const match = data.models?.find(
-    (m) =>
-      m.name?.includes("gemini") &&
-      m.supportedGenerationMethods?.includes("generateContent")
-  );
-  return match?.name ? match.name.replace(/^models\//, "") : null;
+
+  const validNames = (data.models || [])
+    .filter((m) => {
+      const name = (m.name || "").toLowerCase();
+      return (
+        name.includes("gemini") &&
+        m.supportedGenerationMethods?.includes("generateContent") &&
+        !NON_CHAT_MODEL_PATTERNS.some((bad) => name.includes(bad))
+      );
+    })
+    .map((m) => (m.name || "").replace(/^models\//, ""))
+    .filter(Boolean);
+
+  // Prioritaskan model gemini-3 dan flash
+  return validNames.sort((a, b) => {
+    const score = (n: string) =>
+      (n.includes("gemini-3") ? 4 : 0) + (n.includes("flash") ? 2 : 0);
+    return score(b) - score(a);
+  });
+}
+
+async function tryGeminiModel(
+  apiKey: string,
+  model: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: true; data: { candidates?: Array<{ content?: { parts?: GeminiPart[] } }> } } | { ok: false; status: number; errText: string }> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  if (res.ok) {
+    return {
+      ok: true,
+      data: (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+      },
+    };
+  }
+
+  return { ok: false, status: res.status, errText: await res.text() };
 }
 
 async function callGeminiWithFallback(
@@ -83,6 +133,9 @@ async function callGeminiWithFallback(
       [
         cachedWorkingModel,
         process.env.GEMINI_MODEL?.trim(),
+        "gemini-3-flash-preview",
+        "gemini-3-flash",
+        "gemini-3.0-flash",
         "gemini-2.5-flash",
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
@@ -94,52 +147,29 @@ async function callGeminiWithFallback(
   let lastError = "";
 
   for (const model of candidates) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (res.ok) {
+    const attempt = await tryGeminiModel(apiKey, model, payload);
+    if (attempt.ok) {
       cachedWorkingModel = model;
-      return {
-        model,
-        data: (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
-        },
-      };
+      return { model, data: attempt.data };
     }
-
-    const errText = await res.text();
-    lastError = `Gemini API error ${res.status} (${model}): ${errText}`;
-    if (res.status !== 404) {
+    lastError = `Gemini API error ${attempt.status} (${model}): ${attempt.errText}`;
+    if (attempt.status !== 404 && attempt.status !== 400) {
       throw new Error(lastError);
     }
   }
 
-  const discovered = await discoverFallbackModel(apiKey);
-  if (discovered) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(discovered)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (res.ok) {
-      cachedWorkingModel = discovered;
-      return {
-        model: discovered,
-        data: (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
-        },
-      };
+  const discoveredList = await discoverFallbackModels(apiKey);
+  for (const model of discoveredList) {
+    if (candidates.includes(model)) continue;
+    const attempt = await tryGeminiModel(apiKey, model, payload);
+    if (attempt.ok) {
+      cachedWorkingModel = model;
+      return { model, data: attempt.data };
     }
-    const errText = await res.text();
-    lastError = `Gemini API error ${res.status} (${discovered}): ${errText}`;
+    lastError = `Gemini API error ${attempt.status} (${model}): ${attempt.errText}`;
   }
 
-  throw new Error(lastError || "Tidak ada model Gemini yang tersedia.");
+  throw new Error(lastError || "Tidak ada model Gemini chat yang tersedia.");
 }
 
 /**
