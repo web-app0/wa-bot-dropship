@@ -14,12 +14,34 @@ export function normalizePhone(raw: string): string {
 }
 
 /**
- * Mengirim pesan WhatsApp melalui Fonnte API.
+ * Mengubah link share Google Drive biasa menjadi Direct Download URL
+ * agar bisa langsung dikirim oleh Fonnte ke WhatsApp.
+ */
+export function toDirectMediaUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+
+  const fileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${fileMatch[1]}`;
+  }
+
+  const openMatch = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+  if (openMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${openMatch[1]}`;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Mengirim pesan WhatsApp (teks dan opsional foto/video) melalui Fonnte API.
  * Catatan: Paket berbayar Fonnte tidak menyertakan watermark "Sent via fonnte.com".
  */
 export async function sendWhatsAppMessage(
   target: string,
-  message: string
+  message: string,
+  mediaUrl?: string
 ): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.FONNTE_TOKEN;
   if (!token) {
@@ -35,6 +57,11 @@ export async function sendWhatsAppMessage(
   formData.append("target", normalized);
   formData.append("message", message);
   formData.append("countryCode", "62");
+
+  const directMedia = mediaUrl ? toDirectMediaUrl(mediaUrl) : "";
+  if (directMedia) {
+    formData.append("url", directMedia);
+  }
 
   const res = await fetch("https://api.fonnte.com/send", {
     method: "POST",

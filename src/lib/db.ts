@@ -29,11 +29,16 @@ export async function ensureDatabaseInitialized(): Promise<void> {
         estimated_delivery TEXT NOT NULL DEFAULT '',
         how_it_works TEXT NOT NULL DEFAULT '',
         cod_notes TEXT NOT NULL DEFAULT '',
+        image_url TEXT NOT NULL DEFAULT '',
+        video_url TEXT NOT NULL DEFAULT '',
         is_active BOOLEAN NOT NULL DEFAULT true,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
+
+    await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT ''`;
+    await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS video_url TEXT NOT NULL DEFAULT ''`;
 
     await sql`
       CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -78,9 +83,12 @@ export async function ensureDatabaseInitialized(): Promise<void> {
         owner_whatsapp TEXT NOT NULL DEFAULT '',
         store_name TEXT NOT NULL DEFAULT 'Toko Online',
         cs_persona TEXT NOT NULL DEFAULT 'Ramah, sopan, fast response, gunakan sapaan Kak, jelaskan manfaat produk dengan jelas dan arahkan ke pembayaran COD.',
+        gdrive_uploader_url TEXT NOT NULL DEFAULT '',
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
+
+    await sql`ALTER TABLE bot_settings ADD COLUMN IF NOT EXISTS gdrive_uploader_url TEXT NOT NULL DEFAULT ''`;
 
     await sql`
       INSERT INTO bot_settings (id, owner_whatsapp, store_name)

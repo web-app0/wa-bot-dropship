@@ -132,3 +132,5 @@
 - **Log Pembaruan Resmi:**
   - Implementasi penuh backend webhook Fonnte, integrasi Gemini AI dengan deteksi kata kunci template FB & auto-closing COD, notifikasi WA ke Owner, Dashboard Admin Dark Mode Elegan (Order COD, Kelola Produk, Pengaturan Bot), serta panduan pemasangan lengkap di `PANDUAN-PEMASANGAN.md`.
   - Perbaikan auto-fallback & auto-discovery model Gemini di `src/lib/gemini.ts` (prioritas `gemini-3` / `flash` dan filter anti-model `-tts`/`-image`/non-chat).
+  - Penambahan dukungan pengiriman Foto & Video produk dari Google Drive (`image_url`, `video_url`) di tabel `products`, Dashboard Admin, konverter link Google Drive di `src/lib/fonnte.ts`, serta tool `send_product_media` di `src/lib/gemini.ts`.
+  - Penambahan fitur upload langsung Foto & Video dari Dashboard Admin ke Google Drive via Google Apps Script (`gdrive-uploader.gs` + `gdrive_uploader_url` di `bot_settings`).

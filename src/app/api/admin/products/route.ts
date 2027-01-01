@@ -19,14 +19,14 @@ export async function GET(req: NextRequest) {
 
   const items = search
     ? await sql`
-        SELECT id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, is_active, created_at, updated_at
+        SELECT id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, image_url, video_url, is_active, created_at, updated_at
         FROM products
         WHERE name ILIKE ${pattern} OR keyword ILIKE ${pattern}
         ORDER BY id DESC
         LIMIT ${limit} OFFSET ${offset}
       `
     : await sql`
-        SELECT id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, is_active, created_at, updated_at
+        SELECT id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, image_url, video_url, is_active, created_at, updated_at
         FROM products
         ORDER BY id DESC
         LIMIT ${limit} OFFSET ${offset}
@@ -63,6 +63,8 @@ export async function POST(req: NextRequest) {
   const estimatedDelivery = String(body.estimated_delivery || "").trim();
   const howItWorks = String(body.how_it_works || "").trim();
   const codNotes = String(body.cod_notes || "").trim();
+  const imageUrl = String(body.image_url || "").trim();
+  const videoUrl = String(body.video_url || "").trim();
   const isActive = body.is_active !== false;
 
   if (!name || !keyword || !howItWorks) {
@@ -73,9 +75,9 @@ export async function POST(req: NextRequest) {
   }
 
   const rows = await sql`
-    INSERT INTO products (name, keyword, price, estimated_delivery, how_it_works, cod_notes, is_active)
-    VALUES (${name}, ${keyword}, ${price}, ${estimatedDelivery}, ${howItWorks}, ${codNotes}, ${isActive})
-    RETURNING id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, is_active, created_at, updated_at
+    INSERT INTO products (name, keyword, price, estimated_delivery, how_it_works, cod_notes, image_url, video_url, is_active)
+    VALUES (${name}, ${keyword}, ${price}, ${estimatedDelivery}, ${howItWorks}, ${codNotes}, ${imageUrl}, ${videoUrl}, ${isActive})
+    RETURNING id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, image_url, video_url, is_active, created_at, updated_at
   `;
 
   return NextResponse.json({ item: rows[0] }, { status: 201 });

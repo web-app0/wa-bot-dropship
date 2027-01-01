@@ -18,6 +18,8 @@ interface ProductItem {
   estimated_delivery: string;
   how_it_works: string;
   cod_notes: string;
+  image_url: string;
+  video_url: string;
   is_active: boolean;
 }
 
@@ -39,6 +41,7 @@ interface BotSettings {
   owner_whatsapp: string;
   store_name: string;
   cs_persona: string;
+  gdrive_uploader_url: string;
 }
 
 type TabKey = "orders" | "products" | "settings";
@@ -116,8 +119,11 @@ export default function DashboardClient() {
   const [pDelivery, setPDelivery] = useState("");
   const [pHowItWorks, setPHowItWorks] = useState("");
   const [pCodNotes, setPCodNotes] = useState("");
+  const [pImageUrl, setPImageUrl] = useState("");
+  const [pVideoUrl, setPVideoUrl] = useState("");
   const [pActive, setPActive] = useState(true);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState<"photo" | "video" | null>(null);
 
   // Delete confirmation modal
   const [confirmDelete, setConfirmDelete] = useState<{
@@ -132,6 +138,7 @@ export default function DashboardClient() {
     owner_whatsapp: "",
     store_name: "Toko Online",
     cs_persona: "",
+    gdrive_uploader_url: "",
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -274,6 +281,8 @@ export default function DashboardClient() {
     setPDelivery("2-4 hari kerja (Jawa), 4-7 hari (Luar Jawa)");
     setPHowItWorks("");
     setPCodNotes("Bisa COD bayar di tempat saat barang sampai.");
+    setPImageUrl("");
+    setPVideoUrl("");
     setPActive(true);
     setProductModalOpen(true);
   }
@@ -286,6 +295,8 @@ export default function DashboardClient() {
     setPDelivery(p.estimated_delivery);
     setPHowItWorks(p.how_it_works);
     setPCodNotes(p.cod_notes);
+    setPImageUrl(p.image_url || "");
+    setPVideoUrl(p.video_url || "");
     setPActive(p.is_active);
     setProductModalOpen(true);
   }
@@ -301,6 +312,8 @@ export default function DashboardClient() {
         estimated_delivery: pDelivery.trim(),
         how_it_works: pHowItWorks.trim(),
         cod_notes: pCodNotes.trim(),
+        image_url: pImageUrl.trim(),
+        video_url: pVideoUrl.trim(),
         is_active: pActive,
       };
 
@@ -386,6 +399,74 @@ export default function DashboardClient() {
     }
   }
 
+  async function handleUploadToDrive(file: File, kind: "photo" | "video") {
+    if (file.size > 15 * 1024 * 1024) {
+      showToast("Ukuran file maksimal 15 MB agar lancar dikirim ke WhatsApp.", "error");
+      return;
+    }
+
+    let uploaderUrl = settings.gdrive_uploader_url.trim();
+    if (!uploaderUrl) {
+      try {
+        const res = await fetch("/api/admin/settings");
+        if (res.ok) {
+          const data = (await res.json()) as { settings: BotSettings };
+          cacheRef.current.settings = data.settings;
+          setSettings(data.settings);
+          uploaderUrl = (data.settings.gdrive_uploader_url || "").trim();
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!uploaderUrl) {
+      showToast("Isi dulu URL Uploader Google Drive di tab Pengaturan.", "error");
+      return;
+    }
+
+    setUploadingMedia(kind);
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || "");
+          const commaIdx = result.indexOf(",");
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error("Gagal membaca file"));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch(uploaderUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type || (kind === "video" ? "video/mp4" : "image/jpeg"),
+          base64Data,
+        }),
+      });
+
+      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      if (!data.ok || !data.url) {
+        showToast(data.error || "Gagal upload ke Google Drive.", "error");
+        return;
+      }
+
+      if (kind === "photo") {
+        setPImageUrl(data.url);
+      } else {
+        setPVideoUrl(data.url);
+      }
+      showToast(`${kind === "photo" ? "Foto" : "Video"} berhasil disimpan ke Google Drive.`);
+    } catch {
+      showToast("Upload ke Google Drive gagal. Pastikan URL Apps Script benar.", "error");
+    } finally {
+      setUploadingMedia(null);
+    }
+  }
+
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
@@ -397,6 +478,7 @@ export default function DashboardClient() {
           owner_whatsapp: settings.owner_whatsapp.trim(),
           store_name: settings.store_name.trim(),
           cs_persona: settings.cs_persona.trim(),
+          gdrive_uploader_url: settings.gdrive_uploader_url.trim(),
         }),
       });
       const data = (await res.json()) as { settings?: BotSettings; error?: string };
@@ -928,6 +1010,21 @@ export default function DashboardClient() {
                   />
                 </div>
 
+                <div className="field">
+                  <label className="field-label" htmlFor="gdrive-uploader">URL Uploader Google Drive (Google Apps Script)</label>
+                  <input
+                    id="gdrive-uploader"
+                    type="url"
+                    className="input"
+                    value={settings.gdrive_uploader_url || ""}
+                    onChange={(e) => setSettings({ ...settings, gdrive_uploader_url: e.target.value })}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                  />
+                  <span className="field-hint">
+                    Pasang file gdrive-uploader.gs di script.google.com lalu tempel URL Web App-nya ke sini agar bisa upload foto/video langsung dari aplikasi ke Google Drive Anda.
+                  </span>
+                </div>
+
                 <div>
                   <button type="submit" className="btn btn-primary" disabled={savingSettings}>
                     {savingSettings ? "Menyimpan..." : "Simpan Pengaturan"}
@@ -1030,6 +1127,65 @@ export default function DashboardClient() {
                     onChange={(e) => setPCodNotes(e.target.value)}
                     placeholder="Contoh: Bisa COD bayar di tempat, gratis ongkir pulau Jawa"
                   />
+                </div>
+
+                <div className="field">
+                  <label className="field-label">Foto Produk (Upload ke Google Drive atau Tempel Link)</label>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="url"
+                      className="input"
+                      style={{ flex: 1, minWidth: "200px" }}
+                      value={pImageUrl}
+                      onChange={(e) => setPImageUrl(e.target.value)}
+                      placeholder="https://drive.google.com/..."
+                    />
+                    <label className="btn btn-sm" style={{ cursor: uploadingMedia ? "not-allowed" : "pointer" }}>
+                      {uploadingMedia === "photo" ? "Mengupload..." : "Upload Foto"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        disabled={uploadingMedia !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleUploadToDrive(file, "photo");
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label className="field-label">Video Produk (Upload ke Google Drive atau Tempel Link)</label>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="url"
+                      className="input"
+                      style={{ flex: 1, minWidth: "200px" }}
+                      value={pVideoUrl}
+                      onChange={(e) => setPVideoUrl(e.target.value)}
+                      placeholder="https://drive.google.com/..."
+                    />
+                    <label className="btn btn-sm" style={{ cursor: uploadingMedia ? "not-allowed" : "pointer" }}>
+                      {uploadingMedia === "video" ? "Mengupload..." : "Upload Video"}
+                      <input
+                        type="file"
+                        accept="video/*"
+                        style={{ display: "none" }}
+                        disabled={uploadingMedia !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleUploadToDrive(file, "video");
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <span className="field-hint">
+                    Maksimal 15 MB agar cepat terkirim di WhatsApp. File otomatis tersimpan ke Google Drive Anda.
+                  </span>
                 </div>
 
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.85rem", cursor: "pointer" }}>

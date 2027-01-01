@@ -90,7 +90,7 @@ export async function POST(req: NextRequest) {
     };
 
     const productRows = await sql`
-      SELECT id, name, keyword, price, estimated_delivery, how_it_works, cod_notes
+      SELECT id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, image_url, video_url
       FROM products
       WHERE is_active = true
       ORDER BY id DESC
@@ -153,7 +153,7 @@ export async function POST(req: NextRequest) {
       VALUES (${sessionId}, 'user', ${userMessage})
     `;
 
-    const aiReply = await generateCSReply({
+    const aiResult = await generateCSReply({
       storeName: String(settings.store_name || "Toko Online"),
       csPersona: String(settings.cs_persona || ""),
       activeProduct,
@@ -221,10 +221,10 @@ export async function POST(req: NextRequest) {
 
     await sql`
       INSERT INTO chat_messages (session_id, role, message)
-      VALUES (${sessionId}, 'model', ${aiReply})
+      VALUES (${sessionId}, 'model', ${aiResult.reply})
     `;
 
-    const sendResult = await sendWhatsAppMessage(customerPhone, aiReply);
+    const sendResult = await sendWhatsAppMessage(customerPhone, aiResult.reply, aiResult.mediaUrl);
     if (!sendResult.ok) {
       console.error("Gagal kirim balasan Fonnte:", sendResult.error);
     }

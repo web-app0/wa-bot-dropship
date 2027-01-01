@@ -26,6 +26,8 @@ export async function PATCH(
   const estimatedDelivery = String(body.estimated_delivery || "").trim();
   const howItWorks = String(body.how_it_works || "").trim();
   const codNotes = String(body.cod_notes || "").trim();
+  const imageUrl = String(body.image_url || "").trim();
+  const videoUrl = String(body.video_url || "").trim();
   const isActive = body.is_active !== false;
 
   if (!name || !keyword || !howItWorks) {
@@ -44,10 +46,12 @@ export async function PATCH(
       estimated_delivery = ${estimatedDelivery},
       how_it_works = ${howItWorks},
       cod_notes = ${codNotes},
+      image_url = ${imageUrl},
+      video_url = ${videoUrl},
       is_active = ${isActive},
       updated_at = NOW()
     WHERE id = ${productId}
-    RETURNING id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, is_active, created_at, updated_at
+    RETURNING id, name, keyword, price, estimated_delivery, how_it_works, cod_notes, image_url, video_url, is_active, created_at, updated_at
   `;
 
   if (rows.length === 0) {

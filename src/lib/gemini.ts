@@ -6,6 +6,8 @@ export interface ProductContext {
   estimated_delivery: string;
   how_it_works: string;
   cod_notes: string;
+  image_url: string;
+  video_url: string;
 }
 
 export interface ChatHistoryItem {
@@ -189,11 +191,14 @@ export async function generateCSReply(params: {
     productName: string;
     totalPrice: number;
   }>;
-}): Promise<string> {
+}): Promise<{ reply: string; mediaUrl?: string }> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY belum diatur.");
   }
+
+  const hasPhoto = Boolean(params.activeProduct?.image_url?.trim());
+  const hasVideo = Boolean(params.activeProduct?.video_url?.trim());
 
   const productSection = params.activeProduct
     ? [
@@ -203,6 +208,8 @@ export async function generateCSReply(params: {
         `- Estimasi Pengiriman: ${params.activeProduct.estimated_delivery || "2-5 hari kerja"}`,
         `- Cara Kerja & Detail Produk:\n${params.activeProduct.how_it_works}`,
         `- Info COD & Ongkir: ${params.activeProduct.cod_notes || "Bisa COD bayar di tempat saat barang sampai."}`,
+        `- Foto Produk Tersedia: ${hasPhoto ? "YA (bisa dikirim dengan tool send_product_media)" : "Tidak"}`,
+        `- Video Produk Tersedia: ${hasVideo ? "YA (bisa dikirim dengan tool send_product_media)" : "Tidak"}`,
       ].join("\n")
     : params.allActiveProducts.length > 0
       ? [
@@ -244,41 +251,57 @@ export async function generateCSReply(params: {
     },
   ];
 
-  const tools = params.activeProduct
-    ? [
-        {
-          functionDeclarations: [
-            {
-              name: "save_cod_order",
-              description:
-                "Simpan pesanan COD ke database dan kirim notifikasi ke owner setelah pelanggan memberikan Nama Lengkap, No HP, dan Alamat Lengkap.",
-              parameters: {
-                type: "OBJECT",
-                properties: {
-                  recipient_name: {
-                    type: "STRING",
-                    description: "Nama lengkap penerima paket COD",
-                  },
-                  recipient_phone: {
-                    type: "STRING",
-                    description: "Nomor HP/WA aktif penerima",
-                  },
-                  shipping_address: {
-                    type: "STRING",
-                    description: "Alamat pengiriman lengkap beserta kecamatan dan kota/kabupaten",
-                  },
-                  quantity: {
-                    type: "INTEGER",
-                    description: "Jumlah unit produk yang dipesan (minimal 1)",
-                  },
-                },
-                required: ["recipient_name", "recipient_phone", "shipping_address", "quantity"],
-              },
-            },
-          ],
+  const functionDeclarations: Array<Record<string, unknown>> = [];
+
+  if (params.activeProduct) {
+    functionDeclarations.push({
+      name: "save_cod_order",
+      description:
+        "Simpan pesanan COD ke database dan kirim notifikasi ke owner setelah pelanggan memberikan Nama Lengkap, No HP, dan Alamat Lengkap.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          recipient_name: {
+            type: "STRING",
+            description: "Nama lengkap penerima paket COD",
+          },
+          recipient_phone: {
+            type: "STRING",
+            description: "Nomor HP/WA aktif penerima",
+          },
+          shipping_address: {
+            type: "STRING",
+            description: "Alamat pengiriman lengkap beserta kecamatan dan kota/kabupaten",
+          },
+          quantity: {
+            type: "INTEGER",
+            description: "Jumlah unit produk yang dipesan (minimal 1)",
+          },
         },
-      ]
-    : undefined;
+        required: ["recipient_name", "recipient_phone", "shipping_address", "quantity"],
+      },
+    });
+
+    if (hasPhoto || hasVideo) {
+      functionDeclarations.push({
+        name: "send_product_media",
+        description:
+          "Kirim foto atau video asli produk ke WhatsApp pelanggan ketika pelanggan meminta lihat foto, gambar, bentuk produk, atau video demo/cara pakai.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            media_type: {
+              type: "STRING",
+              description: "Pilih 'photo' untuk foto atau 'video' untuk video produk",
+            },
+          },
+          required: ["media_type"],
+        },
+      });
+    }
+  }
+
+  const tools = functionDeclarations.length > 0 ? [{ functionDeclarations }] : undefined;
 
   const firstResult = await callGeminiWithFallback(apiKey, {
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -294,6 +317,60 @@ export async function generateCSReply(params: {
 
   const parts = firstData.candidates?.[0]?.content?.parts || [];
   const fnCall = parts.find((p) => p.functionCall)?.functionCall;
+
+  if (fnCall && fnCall.name === "send_product_media" && params.activeProduct) {
+    const requestedType = String(fnCall.args?.media_type || "photo").toLowerCase();
+    const chosenUrl =
+      requestedType === "video" && hasVideo
+        ? params.activeProduct.video_url.trim()
+        : hasPhoto
+          ? params.activeProduct.image_url.trim()
+          : params.activeProduct.video_url.trim();
+
+    const followUpContents: GeminiContent[] = [
+      ...contents,
+      { role: "model", parts },
+      {
+        role: "function",
+        parts: [
+          {
+            functionResponse: {
+              name: "send_product_media",
+              response: {
+                success: Boolean(chosenUrl),
+                media_type: requestedType,
+              },
+            },
+          },
+        ],
+      },
+    ];
+
+    try {
+      const secondResult = await callGeminiWithFallback(apiKey, {
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: followUpContents,
+        tools,
+        generationConfig: {
+          temperature: 0.4,
+          maxOutputTokens: 350,
+        },
+      });
+      const caption = secondResult.data.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || "")
+        .join("")
+        .trim();
+      return {
+        reply: caption || `Ini dia Kak ${requestedType === "video" ? "video" : "foto"} produk ${params.activeProduct.name}-nya.`,
+        mediaUrl: chosenUrl || undefined,
+      };
+    } catch {
+      return {
+        reply: `Ini dia Kak ${requestedType === "video" ? "video" : "foto"} produk ${params.activeProduct.name}-nya.`,
+        mediaUrl: chosenUrl || undefined,
+      };
+    }
+  }
 
   if (fnCall && fnCall.name === "save_cod_order") {
     const args = fnCall.args || {};
@@ -339,12 +416,14 @@ export async function generateCSReply(params: {
         ?.map((p) => p.text || "")
         .join("")
         .trim();
-      if (finalText) return finalText;
+      if (finalText) return { reply: finalText };
     } catch {
       // Gunakan pesan fallback konfirmasi order di bawah jika follow-up gagal
     }
 
-    return `Terima kasih Kak! Pesanan COD untuk ${saved.productName} sudah kami catat dengan kode ${saved.orderCode} (Total ${formatRupiah(saved.totalPrice)}). Tim kami akan segera memproses pengiriman ya Kak.`;
+    return {
+      reply: `Terima kasih Kak! Pesanan COD untuk ${saved.productName} sudah kami catat dengan kode ${saved.orderCode} (Total ${formatRupiah(saved.totalPrice)}). Tim kami akan segera memproses pengiriman ya Kak.`,
+    };
   }
 
   const replyText = parts
@@ -352,8 +431,9 @@ export async function generateCSReply(params: {
     .join("")
     .trim();
 
-  return (
-    replyText ||
-    "Halo Kak! Ada yang bisa kami bantu terkait produk kami hari ini?"
-  );
+  return {
+    reply:
+      replyText ||
+      "Halo Kak! Ada yang bisa kami bantu terkait produk kami hari ini?",
+  };
 }
